@@ -62,7 +62,7 @@ footer a{color:#dbe4f5;text-decoration:none;margin-right:16px;font-size:14px}
 <div class="section-head"><div><h2>All PDF Tools</h2><p class="sub">Choose a tool to get started.</p></div><span class="sub" id="count">30 tools</span></div>
 <div class="grid" id="toolGrid"></div>
 <section class="panel" id="about">
-<div><h2>PDF work made simple</h2><p>MyPDF.com brings useful PDF tools together in one place. Select a tool, choose your file and follow the instructions. Most tools run right in your browser, so your files stay on your device.</p><p><b>Simple. Useful. Free to start.</b></p></div>
+<div><h2>PDF work made simple</h2><p>MyPDF.com brings useful PDF tools together in one place. Select a tool, choose your file and follow the instructions. Most tools run right in your browser, so your files stay on your device. A few conversion tools use our secure server and delete your file right after.</p><p><b>Simple. Useful. Free to start.</b></p></div>
 <div class="drop"><div style="font-size:36px">📄</div><strong>Choose a PDF tool above</strong><small>Upload options will appear after selecting a tool.</small></div>
 </section>
 </main>
@@ -79,6 +79,7 @@ footer a{color:#dbe4f5;text-decoration:none;margin-right:16px;font-size:14px}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/tesseract.min.js"></script>
 <script>
 const tools=[
 ["Merge PDF","Combine multiple PDF files into one.","🔗"],["Split PDF","Separate pages or ranges into files.","✂️"],["Compress PDF","Reduce PDF file size.","🗜️"],["PDF to Word","Convert PDF documents to Word.","📝"],["Word to PDF","Convert Word files into PDF.","📄"],["PDF to JPG","Turn PDF pages into images.","🖼️"],["JPG to PDF","Create a PDF from images.","🌄"],["PPT to PDF","Convert presentations to PDF.","📊"],["Excel to PDF","Convert spreadsheets to PDF.","📈"],["HTML to PDF","Save web pages as PDF.","🌐"],["Edit PDF","Add text and basic edits.","✏️"],["Sign PDF","Add a signature to a PDF.","✍️"],["Rotate PDF","Rotate PDF pages.","🔄"],["Unlock PDF","Remove a password from an authorized file.","🔓"],["Protect PDF","Add password protection.","🔒"],["Watermark PDF","Add a text watermark.","💧"],["Page Numbers","Add page numbers to PDF.","🔢"],["Organize PDF","Reorder and arrange pages.","🗂️"],["Delete PDF Pages","Remove selected pages.","🗑️"],["Extract PDF Pages","Save selected pages separately.","📑"],["Crop PDF","Crop page margins.","✂️"],["Repair PDF","Try to recover a damaged PDF.","🛠️"],["OCR PDF","Make scanned text searchable.","🔎"],["Compare PDF","Find differences between PDFs.","⚖️"],["PDF to Text","Extract text from a PDF.","📃"],["PDF to PNG","Convert PDF pages to PNG images.","🖼️"],["PNG to PDF","Convert PNG images to PDF.","📷"],["Add Images to PDF","Insert images into a PDF.","➕"],["Flatten PDF","Flatten form fields and annotations.","📋"],["PDF Metadata","View or edit PDF properties.","ℹ️"]
@@ -147,6 +148,39 @@ const T={
  return 'Pages: '+a.length+' vs '+b.length+'\n'+(diff.length?'Text differs on page(s): '+diff.join(', '):'No text differences found.')}}
 };
 
+/* ---------- server tools (Render backend) + OCR ---------- */
+const API='https://mypdf-backend-9ta2.onrender.com';
+const wake=()=>fetch(API+'/',{mode:'no-cors'}).catch(()=>{});
+const srv=(slug,acc,suf,f=[])=>({srv:1,a:acc,f,r:async(F,v)=>{
+ const fd=new FormData();fd.append('file',F[0]);f.forEach(x=>fd.append(x[0],v[x[0]]));
+ const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),240000);let r;
+ try{r=await fetch(API+'/api/'+slug,{method:'POST',body:fd,signal:ac.signal})}
+ catch(e){throw new Error(e.name==='AbortError'?'The server took too long. Please try again.':'Could not reach the server. Please try again in a minute.')}
+ finally{clearTimeout(tm)}
+ if(!r.ok){let m='Server error ('+r.status+'). Please try again.';try{m=(await r.json()).error||m}catch(_){}throw new Error(m)}
+ return [[F[0].name.replace(/\.[^.]+$/,'')+suf,await r.blob()]]}});
+Object.assign(T,{
+'Word to PDF':srv('word-to-pdf','.doc,.docx,.odt,.rtf','.pdf'),
+'PPT to PDF':srv('ppt-to-pdf','.ppt,.pptx,.odp','.pdf'),
+'Excel to PDF':srv('excel-to-pdf','.xls,.xlsx,.ods,.csv','.pdf'),
+'HTML to PDF':srv('html-to-pdf','.html,.htm','.pdf'),
+'PDF to Word':srv('pdf-to-word','application/pdf','.docx'),
+'Compress PDF':srv('compress','application/pdf','-compressed.pdf',[['level','Compression: low, medium or high','medium']]),
+'Protect PDF':srv('protect','application/pdf','-protected.pdf',[['password','Set a password','']]),
+'Unlock PDF':srv('unlock','application/pdf','-unlocked.pdf',[['password','Current password of the PDF','']]),
+'Repair PDF':srv('repair','application/pdf','-repaired.pdf'),
+'OCR PDF':{a:'application/pdf',f:[['lang','Language: eng (English), tam (Tamil) or eng+tam','eng']],r:async(F,v)=>{
+ const doc=await pdfDoc(F[0]);if(doc.numPages>20)throw new Error('OCR supports up to 20 pages per file.');
+ const out=$('result'),w=await Tesseract.createWorker((v.lang||'eng').trim()),res=await PL.PDFDocument.create();
+ try{for(let i=1;i<=doc.numPages;i++){out.textContent='OCR page '+i+' of '+doc.numPages+'... (first time downloads language data)';
+  const pg=await doc.getPage(i),vp=pg.getViewport({scale:2}),c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;
+  const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);await pg.render({canvasContext:x,viewport:vp}).promise;
+  const {data}=await w.recognize(c,{},{pdf:true});if(!data.pdf)throw new Error('OCR could not create the PDF.');
+  const d=await PL.PDFDocument.load(new Uint8Array(data.pdf));(await res.copyPages(d,d.getPageIndices())).forEach(p=>res.addPage(p))}}
+ finally{await w.terminate()}
+ return sv(res,'ocr.pdf')}}
+});
+
 /* ---------- UI ---------- */
 const grid=$('toolGrid');let cur='';
 function render(list){grid.innerHTML='';list.forEach(t=>{const b=document.createElement('button');b.className='tool';b.innerHTML=`<div class="ico">${t[2]}</div><h3>${t[0]}</h3><p>${t[1]}</p>`;b.onclick=()=>openTool(t);grid.appendChild(b)});$('count').textContent=list.length+' tools'}
@@ -155,7 +189,7 @@ function openTool(t){cur=t[0];const c=T[cur],fi=$('fileInput');
  $('modalTitle').textContent=t[0];$('modalDesc').textContent=t[1]+(c&&c.n>1?' (select at least '+c.n+' files)':'');
  fi.value='';fi.multiple=!!(c&&c.m);fi.accept=c?c.a:'application/pdf';
  $('fields').innerHTML=c?(c.f||[]).map(x=>`<label class="lb">${x[1]}<input id="f_${x[0]}" value="${x[2]||''}"></label>`).join(''):'';
- $('note').textContent=c?'Your files are processed in your browser. Nothing is uploaded to any server.':'This tool needs the server stage. It will be enabled soon.';
+ $('note').textContent=c&&c.srv?'This tool uses our secure server. Your file is uploaded for processing and deleted right after. The first use can take up to a minute while the server wakes up.':c?'Your files are processed in your browser. Nothing is uploaded to any server.':'This tool is not available yet.';if(c&&c.srv)wake();
  $('result').textContent='';$('modal').classList.add('show')}
 function closeModal(){$('modal').classList.remove('show')}
 function dl(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)}
@@ -167,11 +201,11 @@ async function runTool(){const t=T[cur],out=$('result');
  const F=[...$('fileInput').files];
  if(F.length<(t.n||1)){out.textContent='Please choose '+(t.n||1)+' file(s) first.';return}
  const v={};(t.f||[]).forEach(x=>v[x[0]]=$('f_'+x[0]).value);
- const b=$('go');b.disabled=true;out.textContent='Working...';
+ const b=$('go');b.disabled=true;out.textContent=t.srv?'Uploading to the server... If it was asleep, this can take up to 1 minute.':'Working...';
  try{const r=await t.r(F,v);if(typeof r==='string')out.textContent=r;else{await save(r);out.textContent='Done! Your download has started.'}}
  catch(e){out.textContent='Error: '+(e.message||e)}
  b.disabled=false}
-render(tools);
+render(tools);wake();
 </script>
 </body>
 </html>
